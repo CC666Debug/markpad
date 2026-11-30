@@ -10,7 +10,7 @@ import { toPlain, toEpub, copyRich, noFront } from './export.js';
 import { host } from './host.js';
 import { publish, unpublish, listPages, claim, uploadImage, pageOf, daysLeft, leftText, withPage, pageText, titleOf as pageTitle, KEY_PAGE, getSettings, setSettings, PAGE_STYLES } from './jotbird.js';
 
-const VERSION = '2.11.0';
+const VERSION = '2.11.1';
 const $ = s => document.querySelector(s);
 const pv = $('#preview'), main = $('#main');
 const KEY = 'markpad.v1.';
@@ -2879,21 +2879,22 @@ function openThemes(){
     <div class="sub">Light or dark</div><div class="swatches" data-group="mode">${MODES.map(([n, v]) => sw('mode', v, n, v === 'dark' ? '#25262a' : v === 'light' ? '#f3f2ef' : 'linear-gradient(90deg,#f3f2ef 50%,#25262a 50%)', v === mode)).join('')}</div>
     <div class="sub">Accent (links, buttons)</div><div class="swatches" data-group="accent">${ACCENTS.map(([n, c]) => sw('accent', c, n, c || 'var(--accent)', c === acc)).join('')}
     <label class="sw custom"><input type="color" id="accentPick" value="${acc || '#3b6fd8'}"><span>Custom…</span></label></div>`);
-  $('#mainPick').addEventListener('input', e => {
-    if (store.get('palette') !== 'custom') setAccent('');   // a new color brings its own accent
-    store.set('main', e.target.value); setPalette('custom');
-    $('#jbBody').querySelectorAll('[data-group="palette"] .sw').forEach(b => b.classList.toggle('on', b === e.target.parentElement));
-  });
+  // A tap on Custom… switches back to the saved color right away (the picker only reports a change when the color changes).
+  const useMain = v => {
+    store.set('main', v); setPalette('custom');
+    $('#jbBody').querySelectorAll('[data-group="palette"] .sw').forEach(b => b.classList.toggle('on', b === $('#mainPick').parentElement));
+  };
+  $('#mainPick').addEventListener('click', () => { if (store.get('main') && store.get('palette') !== 'custom') useMain(store.get('main')); });
+  $('#mainPick').addEventListener('input', e => useMain(e.target.value));
   $('#accentPick').addEventListener('input', e => { setAccent(e.target.value); $('#jbBody').querySelectorAll('[data-group="accent"] button.sw').forEach(b => b.classList.remove('on')); });
 }
 $('#jbBody').addEventListener('click', e => {
   const s = e.target.closest('button.sw'); if (!s) return;
-  if (s.dataset.palette != null){ setPalette(s.dataset.palette); setAccent(''); $('#accentPick').value = '#3b6fd8'; }   // a new color brings its own accent
+  if (s.dataset.palette != null) setPalette(s.dataset.palette);   // a picked accent stays; "Theme's own" follows the new color
   else if (s.dataset.mode != null){ applyTheme(s.dataset.mode); store.set('theme', s.dataset.mode); }
   else if (s.dataset.accent != null) setAccent(s.dataset.accent);
   else return;
-  s.parentElement.querySelectorAll('button.sw').forEach(b => b.classList.toggle('on', b === s));
-  if (s.dataset.palette != null) $('#jbBody').querySelectorAll('[data-accent]').forEach(b => b.classList.toggle('on', b.dataset.accent === ''));
+  s.parentElement.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', b === s));
 });
 
 /* ---------------- Narrow windows: the top bar and file tabs slide sideways ---------------- */

@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.cc666debug.markpad"
         minSdk = 24
         targetSdk = 35
-        versionCode = 30
-        versionName = "2.11.0"
+        versionCode = 31
+        versionName = "2.11.1"
     }
 
     compileOptions {
