@@ -10,7 +10,7 @@ import { toPlain, toEpub, copyRich, noFront } from './export.js';
 import { host } from './host.js';
 import { publish, unpublish, listPages, claim, uploadImage, pageOf, daysLeft, leftText, withPage, pageText, titleOf as pageTitle, KEY_PAGE, getSettings, setSettings, PAGE_STYLES } from './jotbird.js';
 
-const VERSION = '2.10.0';
+const VERSION = '2.11.0';
 const $ = s => document.querySelector(s);
 const pv = $('#preview'), main = $('#main');
 const KEY = 'markpad.v1.';
@@ -2146,8 +2146,42 @@ function setView(v){
   if (v !== 'preview') view.focus();
 }
 document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+const CUSTOM_BASE = [   // [base color, how much of the main color] for light, then dark
+  { bg: ['#fbfbfa', .05], panel: ['#f3f2ef', .10], text: ['#1f2328', .10], muted: ['#6b6f76', .22], border: ['#e2e0db', .20], 'code-bg': ['#efede8', .12], hover: ['#e7e5df', .15], quote: ['#d6d3cc', .24] },
+  { bg: ['#1b1c1f', .10], panel: ['#232428', .13], text: ['#e6e6e3', .06], muted: ['#9a9ca3', .22], border: ['#34363b', .24], 'code-bg': ['#2a2c31', .15], hover: ['#2e3035', .18], quote: ['#45474d', .30] }];
+/* Custom main color: the whole theme made from one color. Worked out here (OKLab, so tints stay clean) into plain #hex
+   values, so every edition shows it the same (Linux's WebKit doesn't know the newer CSS color functions). */
+const okLab = hex => {
+  const n = parseInt(hex.slice(1), 16), lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const r = lin(n >> 16 & 255), g = lin(n >> 8 & 255), b = lin(n & 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+};
+const labHex = ([L, A, B]) => {
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3, m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3, s = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3;
+  const g = v => Math.round(255 * Math.min(1, Math.max(0, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)));
+  return '#' + [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s].map(v => g(v).toString(16).padStart(2, '0')).join('');
+};
+const okTint = (main, base, t) => { const a = okLab(main), b = okLab(base); return labHex(b.map((v, i) => v + (a[i] - v) * t)); };
+const okLight = (main, lo, hi) => { const [L, A, B] = okLab(main); return labHex([Math.min(hi, Math.max(lo, L)), A, B]); };
+function customVars(main, dark){
+  const out = {};
+  for (const [k, [base, t]] of Object.entries(CUSTOM_BASE[dark ? 1 : 0])) out['--' + k] = okTint(main, base, t);
+  out['--accent'] = dark ? okLight(main, 0.70, 0.85) : okLight(main, 0.40, 0.55);
+  return out;
+}
+let customSet = [];
+function paintCustom(main, dark, keepAccent){
+  const st = document.documentElement.style;
+  for (const k of customSet) if (!(keepAccent && k === '--accent')) st.removeProperty(k);
+  customSet = [];
+  if (!main) return;
+  for (const [k, v] of Object.entries(customVars(main, dark))) { if (keepAccent && k === '--accent') continue; st.setProperty(k, v); customSet.push(k); }
+}
+const isDark = t => t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches);
 function applyTheme(t){
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  paintCustom(store.get('palette') === 'custom' && store.get('main'), isDark(t), !!store.get('accent'));
   const cs = getComputedStyle(document.documentElement);
   host.bars?.(cs.colorScheme.includes('dark'), cs.getPropertyValue('--panel').trim());
 }
@@ -2832,17 +2866,24 @@ function setPalette(p){
 function setAccent(c){
   if (c) document.documentElement.style.setProperty('--accent', c); else document.documentElement.style.removeProperty('--accent');
   store.set('accent', c || '');
+  if (!c && store.get('palette') === 'custom') applyTheme(store.get('theme'));   // back to the custom color's own accent
 }
 setPalette(store.get('palette') || '');
 setAccent(store.get('accent') || '');
 function openThemes(){
   menu.open = false;
-  const pal = store.get('palette') || '', mode = store.get('theme') || '', acc = store.get('accent') || '';
+  const pal = store.get('palette') || '', mode = store.get('theme') || '', acc = store.get('accent') || '', main = store.get('main') || '';
   const sw = (kind, v, n, c, on) => `<button class="sw${on ? ' on' : ''}" data-${kind}="${v}" title="${n}" style="--c:${c}"><span></span>${n}</button>`;
-  jbDialog('Theme', `<div class="sub">Color</div><div class="swatches" data-group="palette">${PALETTES.map(([n, v, c]) => sw('palette', v, n, c, v === pal)).join('')}</div>
+  jbDialog('Theme', `<div class="sub">Color</div><div class="swatches" data-group="palette">${PALETTES.map(([n, v, c]) => sw('palette', v, n, c, v === pal)).join('')}
+    <label class="sw custom${pal === 'custom' ? ' on' : ''}" title="Make the whole theme from one color"><input type="color" id="mainPick" value="${main || '#3b6fd8'}"><span>Custom…</span></label></div>
     <div class="sub">Light or dark</div><div class="swatches" data-group="mode">${MODES.map(([n, v]) => sw('mode', v, n, v === 'dark' ? '#25262a' : v === 'light' ? '#f3f2ef' : 'linear-gradient(90deg,#f3f2ef 50%,#25262a 50%)', v === mode)).join('')}</div>
     <div class="sub">Accent (links, buttons)</div><div class="swatches" data-group="accent">${ACCENTS.map(([n, c]) => sw('accent', c, n, c || 'var(--accent)', c === acc)).join('')}
     <label class="sw custom"><input type="color" id="accentPick" value="${acc || '#3b6fd8'}"><span>Custom…</span></label></div>`);
+  $('#mainPick').addEventListener('input', e => {
+    if (store.get('palette') !== 'custom') setAccent('');   // a new color brings its own accent
+    store.set('main', e.target.value); setPalette('custom');
+    $('#jbBody').querySelectorAll('[data-group="palette"] .sw').forEach(b => b.classList.toggle('on', b === e.target.parentElement));
+  });
   $('#accentPick').addEventListener('input', e => { setAccent(e.target.value); $('#jbBody').querySelectorAll('[data-group="accent"] button.sw').forEach(b => b.classList.remove('on')); });
 }
 $('#jbBody').addEventListener('click', e => {
